@@ -206,6 +206,32 @@ function estimate(a, b) {
   return [low, high].sort((x, y) => x - y);
 }
 
+// "vase bleu 50 à 80": an estimate without the word, only at the very end of a description.
+const LAST_RANGE = re(String.raw`(?<!\d[.,]|${W})(?:(?:de|entre|from|between)\s+)?[€$]?\s*(?<a>${AMOUNT})(?<ca>${CUR})`
+  + String.raw`\s*(?:à|a|-|–|et|to|and)\s*[€$]?\s*(?<b>${AMOUNT})(?<cb>${CUR})[\s.,;:!?…]*$`);
+// "taille 36 à 38", "vers 1900 à 1920" are not estimates.
+const NOT_PRICE = re(String.raw`${B}(?:tailles?|pointures?|pages?|numéros?|n°|années?|ans|époques?|périodes?|vers|circa|daté(?:e?s?)`
+  + String.raw`|siècles?|dimensions?|hauteur|largeur|longueur|diamètre)[\s:,]*$`);
+
+/* {text, est} once such an estimate is taken out of the description, or null if there is none. */
+function lastEstimate(text) {
+  for (let from = 0; ;) {
+    const m = LAST_RANGE.exec(text.slice(from));
+    if (!m) return null;
+    const { a, b, ca, cb } = m.groups, at = from + m.index, before = text.slice(0, at);
+    const est = estimate(a, b), money = /[€$]/.test(m[0]) || ca || cb;
+    // "un et deux" is ordinary speech: "et" needs "entre", or a currency
+    const and = re(String.raw`^\s*(?:et|and)${E}`).test(m[0].slice(m[0].indexOf(a) + a.length + ca.length));
+    const sure = money || !and || /^\s*(?:entre|between)/i.test(m[0]);
+    const years = est.every((n) => n >= 1000 && n <= 2100) && est.some((n) => n % 50);
+    if (sure && toInt(a) < est[1] && (money || !(years || NOT_PRICE.test(before)))) return { text: before, est };
+    // "lot de 3 100 à 150" is not 3 100 to 150
+    const group = /^\d{1,3}[ \u00a0\u202f](?=\d)/.exec(a);
+    if (!group) return null;
+    from = at + m[0].indexOf(a) + group[0].length;
+  }
+}
+
 /* The two amounts in "quinze trente", or null if unsure: "cent vingt" is 120 rather than
    100 to 20, and "100 200" may be 100 200. */
 function splitPair(text) {
@@ -364,12 +390,20 @@ function buildLots(segments, fix = (text) => text) {
     }
   };
 
+  // The current lot is complete: its description may end with an estimate.
+  const close = () => {
+    const l = lots.get(current), found = l && l.est[0] === null && lastEstimate(l.text.join('\n'));
+    if (found) { l.text = found.text.trim() ? [found.text] : []; l.est = found.est; }
+  };
+
   for (const [kind, ...args] of events(text, edits)) {
     if (kind === 'edit') { apply(args[0]); continue; }
     if (kind === 'text' && current === null) { idle += `\n${args[0]}`; continue; }
     if (kind === 'stop') {
+      close();
       current = null;
     } else if (kind === 'next' || kind === 'goto') {
+      close();
       const empty = current !== null && isEmpty(lots.get(current));
       if (kind === 'next' && empty) continue;
       if (empty) lots.delete(current);
