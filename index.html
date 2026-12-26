@@ -678,6 +678,9 @@ $('reset').onclick = () => {
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const ANDROID = /Android/i.test(navigator.userAgent);
 let listening = false, rec = null, wakeLock = null;
+// Android beeps each time the recognition starts, so one session goes on across the pauses.
+// Old versions of Chrome repeat the same words in such a session: see onresult.
+let oneSentence = false;
 
 function listen() {
   const session = `mic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -686,8 +689,8 @@ function listen() {
   let fatal = false, delay = 150;
   r.lang = 'fr-FR';
   r.interimResults = true;
-  r.continuous = !ANDROID;  // on Android it repeats the same words: one sentence at a time there
-  let error = '';
+  r.continuous = !oneSentence;
+  let error = '', interim = false;
   // Right after a sentence, Chrome may repeat its last words as the start of the next one, then
   // withdraw them with an empty text. Until they are confirmed, they are ignored.
   const words = (text) => ` ${oneLine(text ?? '').toLowerCase()}`;
@@ -704,7 +707,17 @@ function listen() {
     render();
   };
   r.onresult = (e) => {
-    if (ANDROID) {
+    const results = [...e.results];
+    interim ||= results.some((x) => !x.isFinal);
+    // Old Chrome on Android: "objet", "objet 12", "objet 12 vase", each as a new final result.
+    // Keep only the last one, and listen to one sentence at a time from now on.
+    if (ANDROID && !oneSentence && !interim && results.some((x, i) => i && oneLine(results[i - 1][0].transcript)
+        && words(x[0].transcript).startsWith(words(results[i - 1][0].transcript)))) {
+      oneSentence = true;
+      results.forEach((_, i) => { error = hear(`${session}-${i}`, '') || error; });
+      r.stop();
+    }
+    if (oneSentence) {
       const last = e.results[e.results.length - 1];
       put(`${session}-0`, last[0].transcript, last.isFinal);
     } else {
