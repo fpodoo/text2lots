@@ -88,7 +88,7 @@ input, textarea { display: block; width: 100%; font: inherit; font-size: 1rem; c
   </div>
   <div id="history-list"></div>
 </section>
-<p class="muted">Cliquez sur le micro, puis dites : « Objet 12, vase bleu, estimation de 100 à 200 » · « Objet suivant ».</p>
+<p class="muted">Cliquez sur le micro, puis dites : « Vase bleu, estimation de 100 à 200 » · « Objet suivant » · « Objet 12 ».</p>
 <section id="lots"></section>
 <h2>Dernières phrases entendues</h2>
 <section id="heard" class="muted"></section>
@@ -345,6 +345,8 @@ function makeFixer(glossary) {
 const newLot = () => ({ fixed: '', text: [], est: [null, null] });
 // "objet suivant" is sometimes transcribed "objet suivant" + "suivant".
 const ECHO = re(String.raw`^(?:[\s,.]*${B}suivants?${E})+[\s,.]*`);
+// Right after the microphone is turned on, these are the start of a command, not a description.
+const NO_LOT = re(String.raw`^(?:[\s,.…;:!?]|${B}(?:objets?|suivants?)${E})*$`);
 const isEmpty = (l) => !l.fixed && l.est[0] === null && !finish(l.text.join(' '));
 
 /* What was just said: the last sentence, and those before it if cut in the middle. */
@@ -359,6 +361,8 @@ function lastWords(text) {
    after an edit applies on top of it. Returns {lots, oldest first; current: lot number, or null
    when nothing is being recorded}. Before the first command and after "fin de dictée", only a
    description followed by an estimate is recorded.
+   The edit {action: 'start'} marks the microphone being turned on: the first words then start a new
+   lot, even without "objet suivant".
    fix: applied to the dictated descriptions, not to those typed by hand; see makeFixer(). */
 function buildLots(segments, fix = (text) => text) {
   let text = '', started = false;
@@ -368,7 +372,7 @@ function buildLots(segments, fix = (text) => text) {
     text += (started ? '\n' : '') + s.text;
     started = true;
   }
-  let lots = new Map(), current = null, idle = '';  // idle: heard while nothing is being recorded
+  let lots = new Map(), current = null, starting = false, idle = '';  // idle: heard while nothing is being recorded
   const nextNumber = () => [...lots.keys()].reduce((a, b) => Math.max(a, b), 0) + 1;
 
   const apply = (edit) => {
@@ -397,7 +401,19 @@ function buildLots(segments, fix = (text) => text) {
   };
 
   for (const [kind, ...args] of events(text, edits)) {
-    if (kind === 'edit') { apply(args[0]); continue; }
+    if (kind === 'edit') {
+      if (args[0].action === 'start') { close(); starting = true; } else apply(args[0]);
+      continue;
+    }
+    if (starting && kind === 'text') {
+      if (NO_LOT.test(args[0])) continue;
+      if (current === null || !isEmpty(lots.get(current))) {
+        current = nextNumber();
+        lots.set(current, newLot());
+      }
+    }
+    // An estimate said first completes the previous lot, if any.
+    if (kind !== 'estimate' || current !== null) starting = false;
     if (kind === 'text' && current === null) { idle += `\n${args[0]}`; continue; }
     if (kind === 'stop') {
       close();
@@ -424,7 +440,7 @@ function buildLots(segments, fix = (text) => text) {
     idle = '';
   }
   return {
-    current,
+    current: starting ? null : current,
     lots: [...lots].map(([lot, l]) => ({
       lot,
       description: [l.fixed, fix(finish(l.text.join(' ')))].filter(Boolean).join(' '),
@@ -477,6 +493,13 @@ function hear(id, text) {
   const old = segments.findLast((s) => s.id === id);
   if (old) old.text = text; else segments.push({ id, text });
   return write('segments', segments);
+}
+
+/* The microphone is turned on: see buildLots(). */
+function markStart() {
+  const segments = getSegments();
+  if (segments.at(-1)?.edit?.action === 'start') return '';
+  return write('segments', [...segments, { edit: { action: 'start' } }]);
 }
 
 function saveEdit(edit) {
@@ -563,7 +586,7 @@ function render() {
   const segments = getSegments();
   const { lots, current } = buildLots(segments, makeFixer(getGlossary()));
   $('status').textContent = current !== null ? `Lot ${current} en cours`
-    : listening ? 'Dites « objet » suivi d’un numéro, ou « objet suivant ».' : '';
+    : listening ? 'Décrivez un nouveau lot, ou dites « objet » suivi d’un numéro.' : '';
   // Only the rows that changed: a button replaced while it is being clicked would not respond.
   lots.reverse();
   const keys = lots.map((l) => JSON.stringify([l, l.lot === current])), box = $('lots');
@@ -702,6 +725,7 @@ $('reset').onclick = () => {
   if (!confirm('Commencer un nouvel inventaire ? L’actuel restera dans l’historique.')) return;
   const error = archive();
   if (error) return alert(error);
+  if (listening) showError(markStart());
   restartMic();  // the sentence being dictated belongs to the archived inventory
   render();
   if (!$('history').hidden) renderHistory();
@@ -808,7 +832,7 @@ function micState(on) {
 }
 function startMic() {
   if (!Recognition) return showError('Ce navigateur ne permet pas la dictée : ouvrez cette page dans Chrome ou Edge.');
-  showError('');
+  showError(markStart());
   micState(true);
   keepScreenOn();
   listen();
