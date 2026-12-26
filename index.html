@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lots dictés</title>
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+:root { color-scheme: light dark; --bg:#f3f4f6; --card:#fff; --text:#111827; --muted:#6b7280; --border:#d1d5db; --accent:#2563eb; --danger:#b91c1c; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#111827; --card:#1f2937; --text:#f9fafb; --muted:#9ca3af; --border:#374151; --accent:#60a5fa; --danger:#f87171; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0 auto; max-width: 860px; padding: 12px 16px 96px; font: 16px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+h1 { font-size: 1.3rem; margin: 0; }
+h2 { font-size: 1rem; margin: 24px 0 8px; }
+.muted { color: var(--muted); font-size: .9rem; }
+nav { display: flex; gap: 6px; }
+.narrow { display: none; }
+.btn { font: inherit; font-size: .9rem; color: inherit; text-decoration: none; white-space: nowrap; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.btn.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.lot { display: grid; grid-template-columns: 3rem 1fr auto auto; align-items: start; gap: 4px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.lot.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.num { font-weight: 700; overflow-wrap: anywhere; }
+.desc { overflow-wrap: anywhere; }
+.est { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.actions { display: flex; gap: 2px; margin: -4px -6px -4px 0; }
+.actions button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; color: var(--muted); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.actions button:hover { color: var(--text); background: var(--bg); }
+.actions svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 600px) {
+  h1 span, .wide { display: none; }
+  .narrow { display: inline !important; }
+  header { flex-wrap: nowrap; gap: 8px; margin-bottom: 4px; }
+  nav { gap: 4px; }
+  nav .btn { font-size: .8rem; padding: 5px 6px; }
+  .lot { grid-template-columns: 2.5rem 1fr auto; }
+  .desc { grid-column: 2 / -1; }
+  .est { grid-column: 2; align-self: center; }
+}
+#status { min-height: 1.45em; }
+#mic { position: fixed; right: max(16px, calc(50vw - 414px)); bottom: 16px; display: grid; place-items: center; width: 64px; height: 64px; color: #fff; background: #2563eb; border: 0; border-radius: 50%; box-shadow: 0 3px 10px rgb(0 0 0 / .35); cursor: pointer; }
+#mic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#mic[aria-pressed=true] { background: #dc2626; animation: pulse 1.5s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 10px rgb(220 38 38 / .25); } }
+@media (prefers-reduced-motion: reduce) { #mic { animation: none !important; } }
+#heard p { margin: 4px 0; }
+#history .head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+#history .head h2 { margin: 0; }
+.btn.danger { color: var(--danger); }
+#history .item { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+#history .item button { flex: 1; text-align: left; }
+dialog { width: min(480px, calc(100vw - 24px)); color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 10px; }
+input, textarea { display: block; width: 100%; font: inherit; font-size: 1rem; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-top: 2px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#glossary { width: min(620px, calc(100vw - 24px)); }
+#glossary p { margin: 0 0 10px; }
+.entry { display: grid; grid-template-columns: 2fr 3fr auto; align-items: center; gap: 6px; margin-bottom: 6px; }
+.entry input { margin: 0; min-width: 0; }
+.entry .actions { margin: 0; }
+#entries { max-height: 50vh; overflow-y: auto; }
+.end { display: flex; justify-content: flex-end; gap: 8px; }
+.error { color: var(--danger); margin: 0 0 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lots<span> dictés</span></h1>
+  <nav>
+    <button class="btn" id="csv" type="button" title="Télécharger en CSV">CSV</button>
+    <button class="btn" id="show-history" type="button" aria-expanded="false" aria-controls="history">Historique</button>
+    <button class="btn" id="show-glossary" type="button">Glossaire</button>
+    <button class="btn" id="reset" type="button" aria-label="Nouvel inventaire"><span class="wide">Nouvel inventaire</span><span class="narrow">Nouveau</span></button>
+  </nav>
+</header>
+<div id="status" class="muted" role="status"></div>
+<p id="error" class="error" role="alert" hidden></p>
+<section id="history" hidden>
+  <div class="head">
+    <h2>Inventaires précédents</h2>
+    <button class="btn danger" id="clear-history" type="button" hidden>Tout supprimer</button>
+  </div>
+  <div id="history-list"></div>
+</section>
+<p class="muted">Cliquez sur le micro, puis dites : « Objet 12, vase bleu, estimation de 100 à 200 » · « Objet suivant ».</p>
+<section id="lots"></section>
+<h2>Dernières phrases entendues</h2>
+<section id="heard" class="muted"></section>
+
+<button id="mic" type="button" aria-pressed="false" aria-label="Dicter avec le micro" title="Dicter avec le micro">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
+</button>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form id="form">
+    <h2 id="editor-title" style="margin-top:0"></h2>
+    <label>Numéro <input name="number" type="number" min="1" step="1" required></label>
+    <label>Description <textarea name="description" rows="4"></textarea></label>
+    <div class="pair">
+      <label>Estimation basse <input name="min" type="number" min="0" step="1"></label>
+      <label>Estimation haute <input name="max" type="number" min="0" step="1"></label>
+    </div>
+    <p class="error" role="alert" hidden></p>
+    <div class="end">
+      <button class="btn" type="button" id="cancel">Annuler</button>
+      <button class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="glossary" aria-labelledby="glossary-title">
+  <form id="glossary-form">
+    <h2 id="glossary-title" style="margin-top:0">Glossaire</h2>
+    <p class="muted">À gauche, le mot correct. À droite, ce qui est écrit à sa place, séparé par des virgules.</p>
+    <div id="entries"></div>
+    <button class="btn" type="button" id="add-entry">+ Ajouter un mot</button>
+    <p class="error" role="alert" hidden style="margin-top:10px"></p>
+    <div class="end">
+      <button class="btn" type="button" id="glossary-cancel">Annuler</button>
+      <button class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<script id="logic">
+'use strict';
+/* Turns the dictated text into lots. */
+const W = String.raw`[\p{L}\p{N}_]`, B = `(?<!${W})`, E = `(?!${W})`, S = String.raw`[\s\-]+`;
+const re = (src, flags = 'iu') => new RegExp(src, flags);
+
+const UNITS = {
+  un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9,
+  one: 1, two: 2, three: 3, four: 4, five: 5, seven: 7, eight: 8, nine: 9,
+};
+const TEENS = {
+  dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16, ten: 10, eleven: 11,
+  twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+};
+const TENS = {
+  vingt: 20, trente: 30, quarante: 40, cinquante: 50, soixante: 60, septante: 70, huitante: 80,
+  octante: 80, nonante: 90, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70,
+  eighty: 80, ninety: 90,
+};
+const VALUES = new Map(Object.entries({ ...UNITS, ...TEENS, ...TENS, quatrevingt: 80 }));
+
+const alt = (words) => `(?:${[...words].sort((a, b) => b.length - a.length).join('|')})${E}`;
+const unit = alt(Object.keys(UNITS)), tens = alt(Object.keys(TENS));
+const teen = `(?:dix${S}(?:sept|huit|neuf)${E}|${alt(Object.keys(TEENS))})`;
+const u100 = `(?:quatre${S}vingts?${E}(?:${S}(?:${teen}|${unit}))?`
+  + `|${tens}(?:${S}(?:et${S})?(?:${teen}|${unit}))?|${teen}|${unit})`;
+const u1000 = `(?:(?:${unit}${S})?(?:cents?|hundred)${E}(?:${S}${u100})?|${u100})`;
+const NUM = `(?:(?:${u1000}${S})?(?:mille|thousand)${E}(?:${S}${u1000})?|${u1000})`;
+
+function wordsToInt(text) {
+  let total = 0, cur = 0;
+  for (const w of text.toLowerCase().replace(re(`quatre${S}vingts?${E}`, 'gu'), 'quatrevingt').split(re(S))) {
+    if (w === 'mille' || w === 'thousand') { total += (cur || 1) * 1000; cur = 0; }
+    else if (w === 'cent' || w === 'cents' || w === 'hundred') cur = (cur || 1) * 100;
+    else cur += VALUES.get(w) ?? 0;  // "et" counts for nothing
+  }
+  return total + cur;
+}
+
+function toInt(text) {
+  const m = re(String.raw`\s*millions?${E}`).exec(text);
+  if (m) {
+    const head = text.slice(0, m.index).trim(), rest = text.slice(m.index + m[0].length).trim();
+    const millions = /\d/.test(head) ? Math.round(parseFloat(head.replace(',', '.')) * 1e6) : wordsToInt(head) * 1e6;
+    return millions + (/demi$/i.test(rest) ? 500000 : toInt(rest));
+  }
+  return /\d/.test(text) ? Number(text.replace(/\D/g, '')) : wordsToInt(text);
+}
+
+const NEXT = String.raw`(?:obje(?:c?ts?)\s+suivants?|(?:prochain|nouvel|next|new)\s+objec?t)`;
+const STOP = String.raw`(?:fin\s+de\s+(?:la\s+)?dictée|end\s+of\s+dictation)`;
+// "objet un/une ..." is ordinary speech ("un objet une coupe"): needs "numéro" to be a command.
+const GOTO = String.raw`(?:objets?|object)\s+(?:(?:numéro\s+|numero\s+|number\s+|n°\s*|no\.?\s+)`
+  + String.raw`(?<n1>\d+|${NUM})|(?<n2>\d+|(?!une?${E}|one${E})${NUM}))`;
+// Thousand separators never span two sentences, which are joined by newlines.
+const PLAIN = String.raw`(?:\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+(?!\d)|\d+|${NUM})`;
+// "1,5 million", "un million deux cent mille", "1 million 200 000", "1 million et demi".
+// What follows must be in thousands: "1 million. 300 grammes" is not 1 000 300.
+const MILLION = String.raw`(?:\d+(?:[.,]\d{1,2})?|${u1000})\s*millions?${E}`
+  + String.raw`(?:[ \u00a0\u202f]+(?:et\s+demi${E}|\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+(?!\d)`
+  + `|(?:${u1000}${S})?(?:mille|thousand)${E}(?:${S}${u1000})?))?`;
+const AMOUNT = `(?:${MILLION}|${PLAIN})`;
+const CUR = String.raw`(?:\s*(?:d['’]\s*)?(?:€|euros?${E}|eur${E}|\$|dollars?${E}))?`;
+const ESTIMATE = String.raw`(?:estimations?|estimée?s?|estimate[sd]?)[\s:,.]*(?:(?:de|entre|from|between)\s+)?`;
+const RANGE = String.raw`${ESTIMATE}[€$]?\s*(?<a>${AMOUNT})${CUR}\s*(?:à|a|-|–|et|to|and)\s*[€$]?\s*(?<b>${AMOUNT})${CUR}`;
+// "estimation quinze trente": two amounts without "à", see splitPair().
+const WORD = alt([...VALUES.keys(), 'cent', 'cents', 'hundred', 'mille', 'thousand', 'vingts', 'et']);
+const PAIR = String.raw`${ESTIMATE}(?<pair>\d+[ \u00a0\u202f]+\d+|${WORD}(?:${S}${WORD})+)${CUR}(?!${S}(?:à|to)${E})`;
+const COMMANDS = re(`${B}(?:(?<next>${NEXT})|(?<stop>${STOP})|(?<goto>${GOTO})|(?<est>${RANGE})|${PAIR})${E}`, 'giu');
+const ONLY_NUMBER = re(`^(?:${NUM})$`);
+
+function estimate(a, b) {
+  let low = toInt(a);
+  const high = toInt(b);
+  if (/million/i.test(b) && low < 1000) low *= 1e6;  // "de 1 à 2 millions"
+  return [low, high].sort((x, y) => x - y);
+}
+
+/* The two amounts in "quinze trente", or null if unsure: "cent vingt" is 120 rather than
+   100 to 20, and "100 200" may be 100 200. */
+function splitPair(text) {
+  if (/^\d/.test(text)) {
+    const [a, b] = text.split(/\s+/);
+    return Number(a) < Number(b) && b.length !== 3 ? [Number(a), Number(b)] : null;
+  }
+  if (ONLY_NUMBER.test(text)) return null;
+  const pairs = new Map();
+  for (const m of text.matchAll(re(S, 'gu'))) {
+    const a = text.slice(0, m.index), b = text.slice(m.index + m[0].length);
+    if (ONLY_NUMBER.test(a) && ONLY_NUMBER.test(b) && toInt(a) < toInt(b)) {
+      const pair = [toInt(a), toInt(b)];
+      pairs.set(pair.join(), pair);
+    }
+  }
+  return pairs.size === 1 ? [...pairs.values()][0] : null;
+}
+
+/* [{start, end, kind, args}] for the whole text; kind: text, next, stop, goto or estimate. */
+function tokens(text) {
+  const found = [];
+  let last = 0;
+  const addText = (end) => {
+    const t = text.slice(last, end).trim();
+    if (t) found.push({ start: last, end, kind: 'text', args: [t] });
+  };
+  for (const m of text.matchAll(COMMANDS)) {
+    const g = m.groups, pair = g.pair && splitPair(g.pair);
+    if (g.pair && !pair) continue;  // stays in the description, to be corrected by hand
+    addText(m.index);
+    last = m.index + m[0].length;
+    const [kind, args] = g.next ? ['next', []] : g.stop ? ['stop', []]
+      : g.goto ? ['goto', [toInt(g.n1 || g.n2)]] : ['estimate', pair || estimate(g.a, g.b)];
+    found.push({ start: m.index, end: last, kind, args });
+  }
+  addText(text.length);
+  return found;
+}
+
+/* tokens(), with the manual edits inserted at the given offsets. An edit splits plain text, but
+   never a command dictated across two sentences: it then goes just before it. */
+function* events(text, edits) {
+  let next = 0;
+  for (let { start, end, kind, args } of tokens(text)) {
+    while (next < edits.length && (edits[next][0] <= start || edits[next][0] < end)) {
+      const [at, edit] = edits[next++];
+      if (kind === 'text' && at > start) {
+        const before = text.slice(start, at).trim();
+        if (before) yield ['text', before];
+        start = at;
+      }
+      yield ['edit', edit];
+    }
+    if (kind !== 'text') { yield [kind, ...args]; continue; }
+    const rest = text.slice(start, end).trim();
+    if (rest) yield ['text', rest];
+  }
+  for (; next < edits.length; next++) yield ['edit', edits[next][1]];
+}
+
+const SPOKEN = [
+  [String.raw`point\s+d['’]\s*interrogation`, '?'], [String.raw`point\s+d['’]\s*exclamation`, '!'],
+  [String.raw`points?\s+de\s+suspension`, '…'], [String.raw`point[\s\-]+virgule`, ';'],
+  [String.raw`deux[\s\-]+points`, ':'], [String.raw`point\s+final`, '.'], ['virgule', ','],
+  [String.raw`question\s+mark`, '?'], [String.raw`exclamation\s+(?:mark|point)`, '!'],
+  [String.raw`full\s+stop`, '.'], ['semicolon', ';'], ['colon', ':'], ['comma', ','],
+].map(([src, sign]) => [re(`${B}(?:${src})${E}`, 'giu'), ` ${sign} `]);
+// Bare "point", except in "point de croix", "point d'Alençon", "mise au point", "un point"...
+const POINT = re(String.raw`${B}point(?!\s+(?:de|du|des)${E}|\s+d['’])${E}`, 'giu');
+const BEFORE_POINT = re(String.raw`${B}(?:au|à|un|le|ce|en)\s+$`);
+
+function replaceSpoken(text) {
+  for (const [rx, sign] of SPOKEN) text = text.replace(rx, sign);
+  return text.replace(POINT, (m, at) => (BEFORE_POINT.test(text.slice(0, at)) ? m : ' . '));
+}
+
+function tidy(text) {
+  return text.replace(/\s+/g, ' ').replaceAll('...', '…')
+    .replace(/\s+([,.…;:!?])/g, '$1')
+    .replace(/([,.;:])(?:\s*\1)+/g, '$1')
+    .replace(/,\s*([.…;:!?])/g, '$1')
+    .replace(/([,.…;:!?])(?=\p{L})/gu, '$1 ')
+    .replace(/(?<=[^\s;:!?])([;:!?])/g, ' $1')  // French typography
+    .replace(/([.!?…]\s+)(\p{L})/gu, (_, a, b) => a + b.toUpperCase())
+    .trim();
+}
+
+/* Final description: capitalised, no stray punctuation, ends with a full stop. */
+function finish(text) {
+  const d = tidy(replaceSpoken(text)).replace(/^[\s,.…;:!?]+/, '').replace(/[\s,;:]+$/, '');
+  return d && d[0].toUpperCase() + d.slice(1) + (/[.!?…]$/.test(d) ? '' : '.');
+}
+
+const oneLine = (text) => text.trim().replace(/\s+/g, ' ');
+const glossaryKey = (words) => oneLine(words.replaceAll('’', "'")).toLowerCase();
+
+/* Function replacing in a text the words often misheard, brands above all.
+   glossary: [{word: 'Märklin', heard: ['marquel', 'Marclin']}]. Whole words, any case. */
+function makeFixer(glossary) {
+  const words = new Map(glossary.flatMap((e) => [e.word, ...e.heard].map((h) => [glossaryKey(h), e.word])));
+  if (!words.size) return (text) => text;
+  // Longest first, in a single pass: a replacement is never replaced in turn.
+  const any = [...words.keys()].sort((a, b) => b.length - a.length).map((k) => k
+    .replace(/[\\^$.*+?()[\]{}|\/]/g, '\\$&').replaceAll(' ', '\\s+').replaceAll("'", "['’]"));
+  const rx = re(`${B}(?:${any.join('|')})${E}`, 'giu');
+  return (text) => text.replace(rx, (m) => words.get(glossaryKey(m)) ?? m);
+}
+
+// fixed: description typed by hand, kept as is; text: what was dictated (since then)
+const newLot = () => ({ fixed: '', text: [], est: [null, null] });
+// "objet suivant" is sometimes transcribed "objet suivant" + "suivant".
+const ECHO = re(String.raw`^(?:[\s,.]*${B}suivants?${E})+[\s,.]*`);
+const isEmpty = (l) => !l.fixed && l.est[0] === null && !finish(l.text.join(' '));
+
+/* What was just said: the last sentence, and those before it if cut in the middle. */
+function lastWords(text) {
+  const before = text.split('\n');
+  let words = before.pop();
+  while (before.length && !/[.!?…]\s*$/.test(before.at(-1))) words = `${before.pop()}\n${words}`;
+  return words;
+}
+
+/* segments: what was dictated ({id, text}) and the manual edits ({edit}), in order: what is said
+   after an edit applies on top of it. Returns {lots, oldest first; current: lot number, or null
+   when nothing is being recorded}. Before the first command and after "fin de dictée", only a
+   description followed by an estimate is recorded.
+   fix: applied to the dictated descriptions, not to those typed by hand; see makeFixer(). */
+function buildLots(segments, fix = (text) => text) {
+  let text = '', started = false;
+  const edits = [];
+  for (const s of segments) {
+    if (s.edit) { edits.push([text.length + started, s.edit]); continue; }
+    text += (started ? '\n' : '') + s.text;
+    started = true;
+  }
+  let lots = new Map(), current = null, idle = '';  // idle: heard while nothing is being recorded
+  const nextNumber = () => [...lots.keys()].reduce((a, b) => Math.max(a, b), 0) + 1;
+
+  const apply = (edit) => {
+    const n = edit.lot, l = lots.get(n);
+    if (!l) return;
+    if (edit.action === 'delete') {
+      lots.delete(n);
+      if (current === n) current = null;
+    } else if (edit.action === 'duplicate') {
+      lots.set(nextNumber(), { ...l, text: [...l.text] });
+    } else {
+      if ('description' in edit) { l.fixed = edit.description; l.text = []; }
+      if ('estimate' in edit) l.est = edit.estimate;
+      const number = edit.number ?? n;
+      if (number !== n && !lots.has(number)) {
+        lots = new Map([...lots].map(([k, v]) => [k === n ? number : k, v]));  // keeps its place
+        if (current === n) current = number;
+      }
+    }
+  };
+
+  for (const [kind, ...args] of events(text, edits)) {
+    if (kind === 'edit') { apply(args[0]); continue; }
+    if (kind === 'text' && current === null) { idle += `\n${args[0]}`; continue; }
+    if (kind === 'stop') {
+      current = null;
+    } else if (kind === 'next' || kind === 'goto') {
+      const empty = current !== null && isEmpty(lots.get(current));
+      if (kind === 'next' && empty) continue;
+      if (empty) lots.delete(current);
+      current = args[0] ?? nextNumber();
+      if (!lots.has(current)) lots.set(current, newLot());
+    } else if (kind === 'text') {
+      const l = lots.get(current), words = isEmpty(l) ? args[0].replace(ECHO, '') : args[0];
+      if (words) l.text.push(words);
+    } else if (current !== null) {
+      lots.get(current).est = args;
+    } else {
+      const words = lastWords(idle);
+      if (finish(words)) {
+        current = nextNumber();
+        lots.set(current, { fixed: '', text: [words], est: args });
+      }
+    }
+    idle = '';
+  }
+  return {
+    current,
+    lots: [...lots].map(([lot, l]) => ({
+      lot,
+      description: [l.fixed, fix(finish(l.text.join(' ')))].filter(Boolean).join(' '),
+      estimate_min: l.est[0],
+      estimate_max: l.est[1],
+    })),
+  };
+}
+
+const worthKeeping = (lots) => lots.filter((l) => l.description || l.estimate_min !== null);
+
+function toCsv(lots) {
+  const cell = (v) => { v = String(v ?? ''); return /[;"\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };
+  const columns = ['lot', 'description', 'estimate_min', 'estimate_max'];
+  // BOM: Excel then reads the accents properly
+  return '\ufeff' + [columns, ...lots.map((l) => columns.map((c) => l[c]))].map((r) => r.map(cell).join(';') + '\r\n').join('');
+}
+</script>
+<script>
+'use strict';
+/* ---------- storage: everything stays in this browser ---------- */
+// Glossary of a computer where none was entered yet: complete it here before giving the file to others.
+const FIRST_GLOSSARY = [
+  { word: 'Märklin', heard: ['Marklin', 'Marclin'] },
+];
+
+// Read again before each change, as the page may be open in several tabs.
+function read(key, initial) {
+  const text = localStorage.getItem(`lots-dictes.${key}`);
+  return text === null ? initial : JSON.parse(text);
+}
+/* Returns an error message, if any. */
+function write(key, value) {
+  try { localStorage.setItem(`lots-dictes.${key}`, JSON.stringify(value)); } catch (e) {
+    return e.name === 'QuotaExceededError'
+      ? 'Plus de place : exportez puis supprimez l’historique. La dernière modification n’est pas enregistrée.'
+      : `Enregistrement impossible dans ce navigateur (${e.name}).`;
+  }
+  return '';
+}
+const getSegments = () => read('segments', []);
+const getGlossary = () => read('glossary', FIRST_GLOSSARY);
+const getHistory = () => read('history', []);  // latest first: {closed_at, segments}
+const lotsOf = (segments) => worthKeeping(buildLots(segments, makeFixer(getGlossary())).lots);
+
+/* Adds a sentence, or updates it; without text, it is removed. */
+function hear(id, text) {
+  const segments = getSegments();
+  if (!text) return write('segments', segments.filter((s) => s.id !== id));
+  const old = segments.findLast((s) => s.id === id);
+  if (old) old.text = text; else segments.push({ id, text });
+  return write('segments', segments);
+}
+
+function saveEdit(edit) {
+  const whole = (n, low) => Number.isInteger(n) && n >= low && n < 1e12;
+  if ('number' in edit && !whole(edit.number, 1)) return 'Numéro invalide.';
+  if ('description' in edit) edit.description = oneLine(edit.description);
+  if (edit.estimate?.some((n) => n !== null)) {
+    if (!edit.estimate.every((n) => whole(n, 0))) return 'Indiquez les deux estimations, ou aucune.';
+    edit.estimate.sort((a, b) => a - b);
+  }
+  const segments = getSegments();
+  const numbers = buildLots(segments).lots.map((l) => l.lot);
+  if (!numbers.includes(edit.lot)) return 'Ce lot n’existe plus.';
+  if ('number' in edit && edit.number !== edit.lot && numbers.includes(edit.number)) {
+    return `Le lot ${edit.number} existe déjà.`;
+  }
+  return write('segments', [...segments, { edit }]);
+}
+
+function saveGlossary(entries) {
+  const used = new Map();
+  for (const e of entries) {
+    if (!e.word) return 'Indiquez le mot correct sur chaque ligne.';
+    for (const h of [e.word, ...e.heard]) {
+      const key = glossaryKey(h);
+      if (used.has(key) && used.get(key) !== e) return `« ${h} » figure sur deux lignes.`;
+      used.set(key, e);
+    }
+  }
+  return write('glossary', entries);
+}
+
+/* Starts a new inventory; the previous one goes to the history, unless there is nothing in it. */
+function archive() {
+  const segments = getSegments();
+  if (lotsOf(segments).length) {
+    const error = write('history', [{ closed_at: new Date().toISOString(), segments }, ...getHistory()]);
+    if (error) return error;
+  }
+  return write('segments', []);
+}
+
+/* ---------- page ---------- */
+const $ = (id) => document.getElementById(id);
+const el = (cls, text, tag = 'div') => {
+  const e = document.createElement(tag); e.className = cls; e.textContent = text; return e;
+};
+const ICONS = {
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+};
+function action(icon, label, onclick) {
+  const b = el('', '', 'button');
+  b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>`;
+  b.onclick = onclick;
+  return b;
+}
+function lotRow(l, current, editable) {
+  const row = el('lot' + (l.lot === current ? ' current' : ''), '');
+  const est = l.estimate_min == null ? 'Sans estimation'
+    : `${l.estimate_min.toLocaleString('fr')} – ${l.estimate_max.toLocaleString('fr')}`;
+  row.append(el('num', l.lot), el('desc', l.description || '…'), el('est', est));
+  if (editable) {
+    const actions = el('actions', '');
+    actions.append(
+      action('edit', `Modifier le lot ${l.lot}`, () => openEditor(l)),
+      action('copy', `Dupliquer le lot ${l.lot}`, () => change({ action: 'duplicate', lot: l.lot })),
+      action('trash', `Supprimer le lot ${l.lot}`, () => {
+        if (confirm(`Supprimer le lot ${l.lot} ?\n${l.description}`)) change({ action: 'delete', lot: l.lot });
+      }));
+    row.append(actions);
+  }
+  return row;
+}
+
+function showError(message) {
+  $('error').textContent = message;
+  $('error').hidden = !message;
+}
+let shown = [];
+function render() {
+  const segments = getSegments();
+  const { lots, current } = buildLots(segments, makeFixer(getGlossary()));
+  $('status').textContent = current !== null ? `Lot ${current} en cours`
+    : listening ? 'Dites « objet » suivi d’un numéro, ou « objet suivant ».' : '';
+  // Only the rows that changed: a button replaced while it is being clicked would not respond.
+  lots.reverse();
+  const keys = lots.map((l) => JSON.stringify([l, l.lot === current])), box = $('lots');
+  if (keys.length !== shown.length) box.replaceChildren(...lots.map((l) => lotRow(l, current, true)));
+  else lots.forEach((l, i) => { if (keys[i] !== shown[i]) box.children[i].replaceWith(lotRow(l, current, true)); });
+  shown = keys;
+  $('heard').replaceChildren(...segments.filter((s) => !s.edit).slice(-8).map((s) => el('', s.text, 'p')));
+}
+// Changes made in another tab
+window.addEventListener('storage', () => { render(); if (!$('history').hidden) renderHistory(); });
+
+function download(name, lots) {
+  const a = el('', '', 'a');
+  a.href = URL.createObjectURL(new Blob([toCsv(lots)], { type: 'text/csv' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const day = (date) => new Date(date).toLocaleDateString('sv');  // 2026-12-24
+$('csv').onclick = () => download(`lots-${day(Date.now())}.csv`, lotsOf(getSegments()));
+
+/* Saves an edit; returns the error message, if any. */
+function send(edit) {
+  const error = saveEdit(edit);
+  render();
+  return error;
+}
+function change(edit) {
+  const error = send(edit);
+  if (error) alert(error);
+}
+
+const form = $('form'), errorBox = form.querySelector('.error');
+let editing;
+function openEditor(l) {
+  editing = l;
+  $('editor-title').textContent = `Lot ${l.lot}`;
+  form.number.value = l.lot;
+  form.description.value = l.description;
+  form.min.value = l.estimate_min ?? '';
+  form.max.value = l.estimate_max ?? '';
+  errorBox.hidden = true;
+  $('editor').showModal();
+}
+$('cancel').onclick = () => $('editor').close();
+form.onsubmit = (e) => {
+  e.preventDefault();
+  // Only what was changed, so as not to undo what is dictated meanwhile.
+  const edit = { action: 'update', lot: editing.lot };
+  const value = (input) => input.value === '' ? null : Number(input.value);
+  const estimate = [value(form.min), value(form.max)];
+  if (value(form.number) !== editing.lot) edit.number = value(form.number);
+  if (form.description.value !== editing.description) edit.description = form.description.value;
+  if (estimate[0] !== editing.estimate_min || estimate[1] !== editing.estimate_max) edit.estimate = estimate;
+  const error = Object.keys(edit).length > 2 ? send(edit) : '';
+  errorBox.textContent = error;
+  errorBox.hidden = !error;
+  if (!error) $('editor').close();
+};
+
+/* ---------- glossary ---------- */
+function addEntry(word = '', heard = []) {
+  const row = el('entry', ''), a = el('', '', 'input'), b = el('', '', 'input');
+  a.value = word; a.placeholder = 'Märklin'; a.setAttribute('aria-label', 'Mot correct');
+  b.value = heard.join(', '); b.placeholder = 'marquel, Marclin'; b.setAttribute('aria-label', 'Écrit à la place');
+  for (const input of [a, b]) { input.autocapitalize = 'off'; input.autocomplete = 'off'; input.spellcheck = false; }
+  const actions = el('actions', '');
+  actions.append(action('trash', 'Retirer ce mot', () => row.remove()));
+  row.append(a, b, actions);
+  $('entries').append(row);
+  return a;
+}
+const glossaryError = $('glossary').querySelector('.error');
+$('show-glossary').onclick = () => {
+  const words = getGlossary();
+  $('entries').replaceChildren();
+  words.forEach((w) => addEntry(w.word, w.heard));
+  if (!words.length) addEntry();
+  glossaryError.hidden = true;
+  $('glossary').showModal();
+};
+$('add-entry').onclick = () => { addEntry().focus(); };
+$('glossary-cancel').onclick = () => $('glossary').close();
+$('glossary-form').onsubmit = (e) => {
+  e.preventDefault();
+  const words = [...$('entries').children].map((row) => {
+    const [a, b] = row.querySelectorAll('input');
+    return { word: oneLine(a.value), heard: b.value.split(',').map(oneLine).filter(Boolean) };
+  }).filter((w) => w.word || w.heard.length);
+  const error = saveGlossary(words);
+  glossaryError.textContent = error;
+  glossaryError.hidden = !error;
+  if (error) return;
+  $('glossary').close();
+  render();
+  if (!$('history').hidden) renderHistory();
+};
+
+/* ---------- history ---------- */
+function renderHistory() {
+  const items = getHistory();
+  $('history-list').replaceChildren(...items.map((h) => {
+    const box = el('', ''), item = el('item', ''), rows = el('', ''), lots = lotsOf(h.segments);
+    const date = new Date(h.closed_at).toLocaleString('fr', { dateStyle: 'long', timeStyle: 'short' });
+    const open = el('btn', `${date} · ${lots.length} lot${lots.length > 1 ? 's' : ''}`, 'button');
+    const csv = el('btn', 'CSV', 'button');
+    open.type = csv.type = 'button';
+    open.setAttribute('aria-expanded', 'false');
+    csv.onclick = () => download(`lots-${day(h.closed_at)}.csv`, lots);
+    rows.hidden = true;
+    rows.append(...lots.toReversed().map((l) => lotRow(l, null, false)));
+    open.onclick = () => {
+      rows.hidden = !rows.hidden;
+      open.setAttribute('aria-expanded', String(!rows.hidden));
+    };
+    item.append(open, csv);
+    box.append(item, rows);
+    return box;
+  }));
+  $('clear-history').hidden = !items.length;
+  if (!items.length) $('history-list').append(el('muted', 'Aucun inventaire précédent.'));
+}
+$('show-history').onclick = () => {
+  $('history').hidden = !$('history').hidden;
+  $('show-history').setAttribute('aria-expanded', String(!$('history').hidden));
+  if (!$('history').hidden) renderHistory();
+};
+$('clear-history').onclick = () => {
+  const count = getHistory().length;
+  const which = count > 1 ? `les ${count} inventaires précédents` : 'l’inventaire précédent';
+  if (!confirm(`Supprimer définitivement ${which} ?\nL’inventaire en cours est conservé.`)) return;
+  showError(write('history', []));
+  renderHistory();
+};
+$('reset').onclick = () => {
+  if (!confirm('Commencer un nouvel inventaire ? L’actuel restera dans l’historique.')) return;
+  const error = archive();
+  if (error) return alert(error);
+  restartMic();  // the sentence being dictated belongs to the archived inventory
+  render();
+  if (!$('history').hidden) renderHistory();
+};
+
+/* ---------- microphone ----------
+   Each sentence is a segment, saved again under the same id each time it grows. */
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const ANDROID = /Android/i.test(navigator.userAgent);
+let listening = false, rec = null, wakeLock = null;
+
+function listen() {
+  const session = `mic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const heard = new Set();  // ids of the sentences not final yet
+  const r = rec = new Recognition();
+  let fatal = false, delay = 150;
+  r.lang = 'fr-FR';
+  r.interimResults = true;
+  r.continuous = !ANDROID;  // on Android it repeats the same words: one sentence at a time there
+  let error = '';
+  // Right after a sentence, Chrome may repeat its last words as the start of the next one, then
+  // withdraw them with an empty text. Until they are confirmed, they are ignored.
+  const words = (text) => ` ${oneLine(text ?? '').toLowerCase()}`;
+  const put = (id, text, final, previous) => {
+    text = text.trim();
+    if (!final && text && words(previous).endsWith(words(text))) text = '';
+    if (!text && !heard.has(id)) return;
+    if (final || !text) heard.delete(id); else heard.add(id);
+    error = hear(id, text) || error;
+  };
+  const update = () => {
+    if (error) showError(error);
+    error = '';
+    render();
+  };
+  r.onresult = (e) => {
+    if (ANDROID) {
+      const last = e.results[e.results.length - 1];
+      put(`${session}-0`, last[0].transcript, last.isFinal);
+    } else {
+      for (const id of heard) {
+        if (Number(id.split('-').at(-1)) >= e.results.length) put(id, '', true);
+      }
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        put(`${session}-${i}`, e.results[i][0].transcript, e.results[i].isFinal, e.results[i - 1]?.[0].transcript);
+      }
+    }
+    update();
+  };
+  r.onerror = (e) => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    fatal = e.error !== 'network';
+    delay = 2000;
+    showError({
+      'not-allowed': 'Micro refusé : autorisez-le pour ce site dans les réglages du navigateur.',
+      'service-not-allowed': 'La reconnaissance vocale est bloquée sur cet appareil.',
+      'audio-capture': 'Aucun micro disponible.',
+      network: 'Reconnaissance vocale injoignable, nouvel essai…',
+    }[e.error] || `Erreur du micro : ${e.error}`);
+  };
+  r.onstart = () => showError('');
+  // Browsers stop after a silence: go on until the user stops.
+  r.onend = () => {
+    heard.clear();
+    update();
+    if (rec !== r) return;
+    if (fatal) stopMic();
+    else if (listening) setTimeout(() => { if (listening && rec === r) listen(); }, delay);
+  };
+  try { r.start(); } catch (e) { showError(`Erreur du micro : ${e.message}`); stopMic(); }
+}
+
+async function keepScreenOn() {
+  if (!listening || wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!listening) return lock.release();
+    wakeLock = lock;
+    lock.onrelease = () => { wakeLock = null; };
+  } catch { /* unsupported, or battery saver: the screen may turn off */ }
+}
+document.addEventListener('visibilitychange', keepScreenOn);
+
+function micState(on) {
+  listening = on;
+  const label = on ? 'Arrêter la dictée' : 'Dicter avec le micro';
+  $('mic').setAttribute('aria-pressed', String(on));
+  $('mic').setAttribute('aria-label', label);
+  $('mic').title = label;
+  render();
+}
+function startMic() {
+  if (!Recognition) return showError('Ce navigateur ne permet pas la dictée : ouvrez cette page dans Chrome ou Edge.');
+  showError('');
+  micState(true);
+  keepScreenOn();
+  listen();
+}
+function stopMic() {
+  micState(false);
+  wakeLock?.release();
+  rec?.stop();  // its last words still arrive
+}
+function restartMic() {
+  if (!rec) return;
+  const old = rec;
+  rec = null;
+  old.onend = () => { if (listening && !rec) setTimeout(() => { if (listening && !rec) listen(); }, 150); };
+  old.onresult = null;
+  old.abort();
+}
+$('mic').onclick = () => (listening ? stopMic() : startMic());
+render();
+
+// Installable, and opens without network; not when the file is opened straight from the disk.
+if (location.protocol === 'https:' || location.hostname === '127.0.0.1') {
+  navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e));
+}
+</script>
+</body>
+</html>
